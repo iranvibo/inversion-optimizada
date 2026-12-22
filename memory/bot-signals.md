@@ -1,6 +1,6 @@
 ---
 created: 2026-06-10
-updated: 2026-07-09
+updated: 2026-12-22
 ---
 
 # Origen de las Señales del Bot
@@ -64,7 +64,7 @@ El bot de trading utilizado en **ViBo Invest** para ejecutar operaciones en Bina
     * **Origen del Feed de Actividad por Modo (Decisión 2026-06-21)**: En `DashboardController::getActivitiesForUser`, el feed se construye de forma distinta según el modo y **ya no hay precedencia de las filas simuladas persistidas**:
       * **Real**: muestra **solo** las filas de `bot_activities` con `bot_mode = 'real'` (operaciones realmente ejecutadas en el exchange).
       * **Simulación**: muestra **siempre** el historial derivado de `SignalProviderInterface::getSignalHistory` (API externa en prod, mock en dev). Las filas con `bot_mode = 'simulation'` que el bot pueda persistir se **ignoran** para la presentación.
-      * **Motivo / síntoma corregido**: antes, un `if ($dbActivities->isNotEmpty())` cortocircuitaba y devolvía solo las pocas filas simuladas en BD, ocultando las ~150 entradas que la API externa (`trading.vibo-solutions.com/api/v1/signals/history`) sí devuelve. Síntoma reportado: "en prod solo se ven 4 entradas en la simulación". La curva del gráfico (`BalanceController::history`) nunca tuvo esa precedencia: siempre usa la API y recorta por rango (default "Mes").
+      * **Motivo / síntoma corregido**: antes, un `if ($dbActivities->isNotEmpty())` cortocircuitaba y devolvía solo las pocas filas simuladas en BD, ocultando las ~150 entradas que la API externa (`trading.vibo-solutions.com/api/v1/signals/history`) sí devuelve. Síntoma reportado: "en prod solo se ven 4 entradas en la simulación". La curva del gráfico (`BalanceController::history`) nunca tuvo esa precedencia: siempre usa la API y recorta por rango. El panel abre con «Día» seleccionado y envía ese rango explícitamente. Si una consulta al endpoint omite el rango, se usa «Mes».
       * **Tests**: los tests que validan render/orden/alerta de actividades persistidas se fijaron a `bot_mode = 'real'`; los de simulación mockean `getSignalHistory`.
 
 ### Historial de Actividad en Lenguaje Humano (US05)
