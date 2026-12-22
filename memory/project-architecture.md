@@ -1,6 +1,6 @@
 ---
 created: 2026-06-10
-updated: 2026-07-05
+updated: 2026-12-22
 ---
 
 # Decisiones de Arquitectura de ViBo Invest
@@ -28,6 +28,10 @@ Este archivo detalla las decisiones fundamentales de arquitectura tomadas para *
 6. **Estructura Docker Multietapa (Producción)**:
    * *Decisión*: Separar la compilación de assets de frontend (Node/Vite) del runtime del backend en PHP-FPM, resultando en imágenes de producción ultra-ligeras y seguras.
    * *Justificación*: Minimiza la superficie de ataque al no incluir dependencias de desarrollo (npm, node_modules) en el contenedor final.
+
+## Actualización del balance al volver a la app
+
+El panel consulta el balance real al recuperar visibilidad o foco y al volver desde la caché de navegación. Así, al desbloquear el móvil o volver desde segundo plano, la consulta empieza sin esperar al sondeo de cinco segundos. El cliente omite el sondeo si la página está oculta, en simulación o si ya hay una consulta en curso. El endpoint conserva su caché de cinco segundos para limitar las llamadas al bróker.
 
 ## Conexiones e Integración de Red en Docker
 

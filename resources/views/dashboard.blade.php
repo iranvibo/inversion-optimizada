@@ -3236,13 +3236,13 @@
     }
 
 @if($user->isBrokerLinked())
-    // Sondeo del patrimonio neto en vivo: la cabecera se mueve con el P/L de la
-    // posición abierta sin esperar al snapshot programado (cada 15 min). No toca
-    // el histórico del gráfico; solo refresca el número grande.
-    async function pollLiveBalance() {
-        // No malgastar peticiones si la pestaña está oculta.
-        if (document.hidden) return;
+    let liveBalanceRequestInFlight = false;
 
+    // Sondeo del patrimonio neto en vivo entre los snapshots programados.
+    async function pollLiveBalance() {
+        if (document.hidden || currentBotMode !== 'real' || liveBalanceRequestInFlight) return;
+
+        liveBalanceRequestInFlight = true;
         startSync();
         try {
             const response = await fetch(`{{ route('dashboard.balance.live') }}`, {
@@ -3251,7 +3251,7 @@
             if (!response.ok) return;
 
             const data = await response.json();
-            if (!data.live || data.balance === null || data.balance === undefined) return;
+            if (currentBotMode !== 'real' || !data.live || data.balance === null || data.balance === undefined) return;
 
             lastUpdatedTime = new Date();
 
@@ -3280,10 +3280,17 @@
         } catch (err) {
             // Silencioso: la cabecera conserva el último valor mostrado.
         } finally {
+            liveBalanceRequestInFlight = false;
             endSync();
         }
     }
 
+    // Al desbloquear el móvil o volver a la app, consultar sin esperar al intervalo.
+    document.addEventListener('visibilitychange', pollLiveBalance);
+    window.addEventListener('focus', pollLiveBalance);
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) pollLiveBalance();
+    });
     setInterval(pollLiveBalance, 5000);
     pollLiveBalance();
 @endif
