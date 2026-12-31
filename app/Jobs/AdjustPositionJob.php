@@ -183,6 +183,7 @@ class AdjustPositionJob implements ShouldQueue
                 ]);
                 Cache::put("user:{$user->id}:real_position", 'CLOSE');
                 Cache::put("user:{$user->id}:simulation_position", 'CLOSE');
+                Cache::put("user:{$user->id}:rejected_channel", $user->tradingChannel(), now()->addDay());
                 Log::warning("AdjustPositionJob: Bot pausado para el usuario ID: {$user->id} debido a credenciales inválidas.");
                 event(new BotStatusUpdated($user, false));
             } catch (\Exception $e) {

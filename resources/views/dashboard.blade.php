@@ -239,7 +239,7 @@
                         {{ $user->bot_active ? 'Activo' : 'Pausado' }}
                     </span>
                     <span id="bot-status-desc" class="text-xs text-slate-400">
-                        {{ $user->bot_active ? 'Ejecutando señales del mercado.' : 'El bot no realizará operaciones.' }}
+                        {{ $user->bot_active ? 'Ejecutando señales del mercado.' : ($user->botPauseMessage() ?? 'El bot no realizará operaciones.') }}
                     </span>
                 </div>
                 <div class="pt-2 border-t border-slate-800/40 flex items-center justify-between">
@@ -2801,7 +2801,9 @@
         }
     }
 
-    function updateBotUi(isActive) {
+    let botStatusVersion = 0;
+    function updateBotUi(isActive, pauseMessage = null) {
+        botStatusVersion++;
         if (isActive) {
             botIndicator.innerHTML = `
                 <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -2816,7 +2818,7 @@
                 <span class="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
             `;
             botStatusText.textContent = 'Pausado';
-            botStatusDesc.textContent = 'El bot no realizará operaciones.';
+            botStatusDesc.textContent = pauseMessage || 'El bot no realizará operaciones.';
             botToggleBtn.textContent = 'Activar Bot';
             botToggleBtn.className = 'w-full text-xs font-bold py-2.5 px-4 rounded-xl transition duration-200 bg-emerald-600 hover:bg-emerald-500 text-white';
             updateBotPositionUi('CLOSE');
@@ -2904,13 +2906,14 @@
             const isCurrentlyActive = botStatusText.textContent.trim().toLowerCase() === 'activo';
             const isReal = currentBotMode === 'real';
 
+            const broker = @json($user->tradingChannel() === 'hyperliquid' ? 'Hyperliquid' : 'Binance');
             const title = isCurrentlyActive ? '¿Pausar la automatización?' : '¿Activar la automatización?';
             const description = isCurrentlyActive 
                 ? (isReal 
-                    ? 'El bot dejará de seguir las señales del mercado de forma inmediata. Tus posiciones abiertas en Binance se cerrarán por seguridad.' 
+                    ? `El bot dejará de seguir las señales e intentará cerrar tus posiciones abiertas en ${broker}.`
                     : 'El bot dejará de seguir las señales del mercado en modo simulación y se cerrará tu posición de prueba.') 
                 : (isReal
-                    ? 'El bot comenzará a ejecutar operaciones en tu cuenta real de Binance siguiendo la señal vigente del mercado.'
+                    ? `El bot comenzará a ejecutar operaciones en tu cuenta real de ${broker} siguiendo la señal vigente del mercado.`
                     : 'El bot comenzará a ejecutar operaciones simuladas siguiendo la señal vigente en el mercado.');
 
             showModal(title, description, isCurrentlyActive, async () => {
@@ -2930,6 +2933,7 @@
 
                     const data = await response.json().catch(() => ({}));
                     if (!response.ok) {
+                        if (data.bot_active === false) updateBotUi(false, data.message);
                         throw new Error(data.message || 'Error al cambiar el estado del bot.');
                     }
 
@@ -3242,6 +3246,7 @@
     async function pollLiveBalance() {
         if (document.hidden || currentBotMode !== 'real' || liveBalanceRequestInFlight) return;
 
+        const version = botStatusVersion;
         liveBalanceRequestInFlight = true;
         startSync();
         try {
@@ -3251,7 +3256,15 @@
             if (!response.ok) return;
 
             const data = await response.json();
-            if (currentBotMode !== 'real' || !data.live || data.balance === null || data.balance === undefined) return;
+            if (currentBotMode !== 'real' || version !== botStatusVersion || botToggleBtn.disabled) return;
+            if (typeof data.bot_active === 'boolean') {
+                const active = botStatusText.textContent.trim() === 'Activo';
+                if (active !== data.bot_active || (data.pause_message && botStatusDesc.textContent.trim() !== data.pause_message)) {
+                    updateBotUi(data.bot_active, data.pause_message);
+                    refreshActivities();
+                }
+            }
+            if (!data.live || data.balance == null) return;
 
             lastUpdatedTime = new Date();
 
@@ -3319,7 +3332,7 @@
                 refreshActivities();
             })
             .listen('.bot.status.updated', (event) => {
-                updateBotUi(event.bot_active);
+                updateBotUi(event.bot_active, event.pause_message);
                 if (event.current_position) {
                     updateBotPositionUi(event.current_position);
                 }

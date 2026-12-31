@@ -3,12 +3,15 @@
 namespace Tests\Feature;
 
 use App\Core\Contracts\BinanceBrokerInterface;
+use App\Core\Contracts\HyperliquidBrokerInterface;
 use App\Core\Contracts\SignalProviderInterface;
+use App\Core\Exceptions\HyperliquidInvalidCredentialsException;
 use App\Events\BotStatusUpdated;
 use App\Jobs\AdjustPositionJob;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
 use Tests\TestCase;
@@ -33,6 +36,70 @@ class BotControlTest extends TestCase
             'bot_active' => false,
             'bot_mode' => 'simulation',
         ]);
+    }
+
+    private function useHyperliquid(): void
+    {
+        $this->user->update([
+            'bot_mode' => 'real',
+            'trading_channel' => 'hyperliquid',
+            'hyperliquid_verified' => true,
+            'hyperliquid_wallet_address' => '0x'.str_repeat('1', 40),
+            'hyperliquid_agent_key' => str_repeat('2', 64),
+        ]);
+    }
+
+    public function test_rejected_agent_does_not_report_success_and_explains_pause_without_websocket(): void
+    {
+        $this->useHyperliquid();
+        $broker = $this->mock(HyperliquidBrokerInterface::class);
+        $broker->shouldReceive('adjustPosition')->once()->andThrow(new HyperliquidInvalidCredentialsException);
+        $broker->shouldReceive('getTotalBalance')->once()->andThrow(new HyperliquidInvalidCredentialsException);
+
+        $this->actingAs($this->user)->postJson(route('bot.toggle'))
+            ->assertConflict()->assertJsonPath('bot_active', false);
+
+        $this->actingAs($this->user->refresh())->getJson(route('dashboard.balance.live'))
+            ->assertOk()->assertJson(['live' => false, 'bot_active' => false])
+            ->assertJsonPath('pause_message', fn ($message) => str_contains($message, 'API wallet'));
+
+        Queue::fake();
+        $this->postJson(route('bot.toggle'))->assertOk()->assertJsonPath('bot_active', true);
+        $this->postJson(route('bot.toggle'))->assertOk();
+        $this->assertNull($this->user->refresh()->botPauseMessage());
+    }
+
+    public function test_live_poll_reports_pause_after_successful_activation_with_cached_balance(): void
+    {
+        $this->useHyperliquid();
+        Queue::fake();
+        $broker = $this->mock(HyperliquidBrokerInterface::class);
+        $broker->shouldReceive('adjustPosition')->once()->andThrow(new HyperliquidInvalidCredentialsException);
+        $broker->shouldReceive('getTotalBalance')->once()->andReturn(145.0);
+
+        $this->actingAs($this->user)->postJson(route('bot.toggle'))->assertJsonPath('bot_active', true);
+        $this->getJson(route('dashboard.balance.live'))->assertJson(['live' => true, 'bot_active' => true]);
+
+        Queue::assertPushed(AdjustPositionJob::class, function ($job) {
+            app()->call([$job, 'handle']);
+
+            return true;
+        });
+
+        $this->actingAs($this->user->refresh())->getJson(route('dashboard.balance.live'))
+            ->assertJson(['live' => true, 'balance' => 145, 'bot_active' => false])
+            ->assertJsonPath('pause_message', fn ($message) => str_contains($message, 'Hyperliquid'));
+    }
+
+    public function test_rate_limited_info_request_does_not_pause_hyperliquid_bot(): void
+    {
+        $this->useHyperliquid();
+        config(['services.hyperliquid.mock' => false]);
+        Http::fake(['*' => Http::response([], 429)]);
+
+        $this->actingAs($this->user)->postJson(route('bot.toggle'))->assertOk();
+        Http::assertSentCount(1);
+        $this->assertTrue($this->user->refresh()->bot_active);
     }
 
     /**

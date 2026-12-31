@@ -46,6 +46,8 @@ class BalanceController extends Controller
             return response()->json(['live' => false, 'balance' => null]);
         }
 
+        $status = ['bot_active' => $user->bot_active, 'pause_message' => $user->botPauseMessage()];
+
         try {
             $balance = Cache::remember(
                 "user:{$user->id}:live_equity",
@@ -60,10 +62,10 @@ class BalanceController extends Controller
             $this->positionReconciler->reconcile($user, $balance);
         } catch (\Throwable $e) {
             // Fallo transitorio (red/API/permisos): la UI conserva el último valor.
-            return response()->json(['live' => false, 'balance' => null]);
+            return response()->json($status + ['live' => false, 'balance' => null]);
         }
 
-        return response()->json([
+        return response()->json($status + [
             'live' => true,
             'balance' => $balance,
             'current_position' => $user->current_position,

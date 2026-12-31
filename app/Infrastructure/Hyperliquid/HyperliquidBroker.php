@@ -614,8 +614,8 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
             throw new HyperliquidException('Error al conectar con la API de Hyperliquid: '.$e->getMessage());
         }
 
-        // 4xx en /info indica una petición malformada (p.ej. dirección inválida).
-        if ($response->status() >= 400 && $response->status() < 500) {
+        // /info es público. Un 429 o un timeout no demuestra que la API wallet sea inválida.
+        if ($response->clientError() && ! in_array($response->status(), [408, 429], true)) {
             throw new HyperliquidInvalidCredentialsException;
         }
 

@@ -31,7 +31,8 @@ class BotStatusUpdated implements ShouldBroadcast
     public function broadcastWith(): array
     {
         return [
-            'bot_active' => $this->botActive,
+            'bot_active' => $this->user->bot_active,
+            'pause_message' => $this->user->botPauseMessage(),
             'user_id' => $this->user->id,
             'current_position' => $this->user->current_position,
         ];

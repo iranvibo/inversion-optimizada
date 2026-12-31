@@ -300,6 +300,7 @@ class DashboardController extends Controller
         }
 
         $newStatus = ! $user->bot_active;
+        Cache::forget("user:{$user->id}:rejected_channel");
         $user->update([
             'bot_active' => $newStatus,
         ]);
@@ -319,6 +320,15 @@ class DashboardController extends Controller
                 // alineamos la posición con la señal actual encolando un ajuste idempotente.
                 $this->reconcilePositionWithCurrentSignal($user);
             }
+        }
+
+        // El ajuste puede haber terminado antes de responder, incluso con cola asíncrona.
+        if ($newStatus && ! $user->refresh()->bot_active) {
+            $message = $user->botPauseMessage() ?? 'El bot se ha pausado durante la activación.';
+
+            return $request->wantsJson()
+                ? response()->json(['success' => false, 'bot_active' => false, 'message' => $message], 409)
+                : back()->with('error', $message);
         }
 
         // Disparar evento de WebSocket en tiempo real

@@ -257,4 +257,16 @@ class User extends Authenticatable
 
         return (float) $profit;
     }
+
+    public function botPauseMessage(): ?string
+    {
+        if ($this->bot_active || $this->bot_mode !== 'real' ||
+            Cache::get("user:{$this->id}:rejected_channel") !== $this->tradingChannel()) {
+            return null;
+        }
+
+        return $this->tradingChannel() === self::CHANNEL_HYPERLIQUID
+            ? 'Pausa automática. Revisa la autorización de tu API wallet en Hyperliquid y comprueba las posiciones abiertas antes de reactivar.'
+            : 'Pausa automática. Revisa las claves de Binance y comprueba las posiciones abiertas antes de reactivar.';
+    }
 }
