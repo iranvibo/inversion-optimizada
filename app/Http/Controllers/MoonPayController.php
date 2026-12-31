@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Core\Contracts\HyperliquidBrokerInterface;
+use App\Core\Exceptions\HyperliquidException;
 use App\Services\MoonPayService;
 use Illuminate\Support\Facades\Auth;
 
@@ -17,6 +19,7 @@ class MoonPayController extends Controller
 {
     public function __construct(
         protected readonly MoonPayService $moonPay,
+        protected readonly HyperliquidBrokerInterface $broker,
     ) {}
 
     /**
@@ -49,6 +52,15 @@ class MoonPayController extends Controller
 
         $widgetUrl = null;
         if ($this->moonPay->isConfigured()) {
+            // La subcuenta no controla una clave para recibir USDC en Arbitrum.
+            try {
+                if (! $this->broker->isMainAccount($user->hyperliquid_wallet_address)) {
+                    return redirect()->route('dashboard')->with('error', 'MoonPay requiere una wallet principal. Las subcuentas se gestionan desde Hyperliquid.');
+                }
+            } catch (HyperliquidException) {
+                return redirect()->route('dashboard')->with('error', 'No se pudo verificar el destino de los fondos. Inténtalo más tarde.');
+            }
+
             $widgetUrl = $direction === 'buy'
                 ? $this->moonPay->buyUrlFor($user)
                 : $this->moonPay->sellUrlFor($user);

@@ -32,7 +32,7 @@ class HyperliquidSigner
      * endpoint /exchange: ['r' => '0x..', 's' => '0x..', 'v' => 27|28].
      *
      * @param  array<string, mixed>  $action  Acción con las claves YA en el orden de wire.
-     * @param  string|null  $vaultAddress  Dirección del vault/subcuenta (no usado en este MVP).
+     * @param  string|null  $vaultAddress  Dirección del vault/subcuenta.
      * @return array{r: string, s: string, v: int}
      */
     public function signL1Action(array $action, int $nonce, string $privateKey, bool $isMainnet, ?string $vaultAddress = null): array

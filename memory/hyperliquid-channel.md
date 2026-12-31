@@ -1,6 +1,6 @@
 ---
 created: 2026-07-02
-updated: 2026-07-09
+updated: 2026-12-31
 ---
 
 # Canal de ejecución Hyperliquid (DEX de perpetuos on-chain)
@@ -32,7 +32,7 @@ canal original.
      `users.trading_channel` ('binance' default | 'hyperliquid'). `isMock($channel)`
      centraliza la regla "no persistir snapshots reales en mock" por canal.
    - Credenciales genéricas: `User::brokerApiKey()/brokerSecretKey()`. En
-     Hyperliquid: apiKey = dirección de la wallet principal (0x..., para `/info`),
+     Hyperliquid: apiKey = dirección de la cuenta o subcuenta de destino (0x..., para `/info`),
      secretKey = clave privada de la API wallet/agente (firma `/exchange`).
      Cifradas con cast `encrypted` como las de Binance. `isBrokerLinked()` es el
      gate de activación del bot/modo real (regla 14, ahora por canal activo).
@@ -42,7 +42,7 @@ canal original.
      herencia múltiple; `BinanceInvalidCredentialsException` conserva su padre).
 
 3. **Firma L1 de Hyperliquid en PHP puro (sin sidecar Node)**:
-   - `HyperliquidSigner`: `connectionId = keccak256(msgpack(action) + nonce_8B_BE + 0x00)`
+   - `HyperliquidSigner`: `connectionId = keccak256(msgpack(action) + nonce_8B_BE + destino)`
      → phantom agent `{source:'a'|'b', connectionId}` → firma EIP-712 con dominio
      `{name:'Exchange', version:'1', chainId:1337, verifyingContract:0x0}`.
    - Deps composer: `kornrunner/keccak`, `simplito/elliptic-php` (secp256k1,
@@ -76,9 +76,8 @@ canal original.
    - `checkApiRestrictions` deriva la dirección desde la clave privada pegada:
      si coincide con la wallet principal → `enableWithdrawals=true` → el flujo
      de vinculación la rechaza (el usuario pegó su clave maestra por error).
-   - Verificación best-effort del agente con `/info extraAgents` (si el endpoint
-     responde y el agente no está aprobado → credenciales inválidas; si no
-     responde, no bloquea: una clave no autorizada fallará al firmar la 1ª orden).
+   - **Subcuentas (2026-12-31)**. El usuario opera en Trading, subcuenta de Master. Omitir el destino envió órdenes a Master aunque se leyera el saldo de Trading. Se verificaron rechazos repetidos `perpMarginRejected` en Master y un historial vacío en Trading mediante `historicalOrders`.
+   - En vinculación y antes de operar, `userRole` debe confirmar destino `user` o `subAccount` y agente `agent` cuyo `data.user` coincida con la principal (`data.master` de la subcuenta). Si falla, no enviar nada. Solo en principal se omite `vaultAddress` (destino 0x00 en la firma). En subcuenta firmar con 0x01 + dirección binaria y enviar esa misma dirección en `vaultAddress` para apertura, cierre, apalancamiento y cancelación. No usar la dirección del agente como destino.
    - Misma whitelist de correos que Binance para vincular (fase privada).
    - `binance:verify-permissions` quedó acotado a `trading_channel != 'hyperliquid'`
      para no pausar el bot de un usuario de HL por una clave Binance obsoleta.

@@ -52,7 +52,7 @@
                     </div>
                     <div class="p-3 bg-[hsl(223,47%,14%)] rounded-lg border border-slate-800">
                         <span class="font-bold text-white block mb-1">2. Crear API Wallet</span>
-                        Genera una API wallet (agente), dale un nombre y apruébala con tu wallet.
+                        Autoriza la API wallet desde tu cuenta principal, también si operas en una subcuenta.
                     </div>
                     <div class="p-3 bg-[hsl(223,47%,14%)] rounded-lg border border-slate-800">
                         <span class="font-bold text-white block mb-1">3. Pegar la clave del agente</span>
@@ -74,7 +74,7 @@
                     @csrf
 
                     <div>
-                        <label for="hyperliquid_wallet_address" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Dirección de tu Wallet</label>
+                        <label for="hyperliquid_wallet_address" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Dirección de la cuenta o subcuenta donde operará el bot</label>
                         <input type="text" name="hyperliquid_wallet_address" id="hyperliquid_wallet_address" required
                                class="w-full bg-[hsl(223,47%,10%)] border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-violet-500 transition duration-200"
                                placeholder="0x..."
@@ -190,7 +190,7 @@
                     </div>
                     <div>
                         <h4 class="text-sm font-semibold text-white">Copia y pega las credenciales</h4>
-                        <p class="text-xs text-slate-400 mt-0.5">Pega en el formulario la dirección de tu wallet principal (0x...) y la clave privada de la API wallet recién creada. Después pulsa en Verificar.</p>
+                        <p class="text-xs text-slate-400 mt-0.5">Pega en el formulario la dirección de la cuenta o subcuenta donde operará el bot (0x...) y la clave privada de la API wallet recién creada. Después pulsa en Verificar.</p>
                     </div>
                 </div>
 

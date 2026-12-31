@@ -1465,7 +1465,7 @@
                             <li class="flex items-start gap-3">
                                 <span class="w-5 h-5 rounded-full bg-violet-500/10 text-violet-400 flex items-center justify-center text-xs shrink-0 mt-0.5">&rarr;</span>
                                 <span>
-                                    Pega la **dirección de tu wallet principal** (0x...) y la **clave privada de la API wallet** generada en el paso anterior en los campos del formulario.
+                                    Pega la **dirección de la cuenta o subcuenta donde operará el bot** (0x...) y la **clave privada de la API wallet** generada en el paso anterior en los campos del formulario.
                                 </span>
                             </li>
                             <li class="flex items-start gap-3">

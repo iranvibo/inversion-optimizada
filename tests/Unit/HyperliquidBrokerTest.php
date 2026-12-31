@@ -82,7 +82,9 @@ class HyperliquidBrokerTest extends TestCase
                 'allMids' => Http::response(['BTC' => '50000.0']),
                 'meta' => Http::response(['universe' => [['name' => 'BTC', 'szDecimals' => 5, 'maxLeverage' => 40]]]),
                 'openOrders' => Http::response([]),
-                'extraAgents' => Http::response([['address' => '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266', 'name' => 'vibo']]),
+                'userRole' => Http::response($request['user'] === self::WALLET
+                    ? ['role' => 'user']
+                    : ['role' => 'agent', 'data' => ['user' => self::WALLET]]),
                 default => Http::response([]),
             };
         };
@@ -330,8 +332,8 @@ class HyperliquidBrokerTest extends TestCase
     {
         $this->useRealDriver();
         Http::fake(function ($request) {
-            if (str_ends_with($request->url(), '/info') && $request['type'] === 'extraAgents') {
-                return Http::response([['address' => '0x0000000000000000000000000000000000000001', 'name' => 'otro']]);
+            if (str_ends_with($request->url(), '/info') && $request['type'] === 'userRole' && $request['user'] !== self::WALLET) {
+                return Http::response(['role' => 'agent', 'data' => ['user' => '0x0000000000000000000000000000000000000001']]);
             }
 
             return ($this->fakeInfoResponses())($request);
@@ -343,6 +345,56 @@ class HyperliquidBrokerTest extends TestCase
     }
 
     // ─── Path real: ejecución de órdenes firmadas ────────────────────────────
+
+    public function test_subaccount_flip_signs_and_routes_every_action_to_trading(): void
+    {
+        $this->useRealDriver();
+        $trading = '0x'.str_repeat('a', 40);
+        $actions = [];
+        Http::fake(function ($request) use ($trading, &$actions) {
+            if (str_ends_with($request->url(), '/exchange')) {
+                $actions[] = $request->data();
+
+                return Http::response(['status' => 'ok']);
+            }
+            if ($request['type'] === 'userRole' && $request['user'] === $trading) {
+                return Http::response(['role' => 'subAccount', 'data' => ['master' => self::WALLET]]);
+            }
+            if ($request['type'] === 'openOrders') {
+                return Http::response([['coin' => 'BTC', 'oid' => 42]]);
+            }
+
+            return ($this->fakeInfoResponses(szi: -0.02))($request);
+        });
+
+        $this->broker->checkApiRestrictions($trading, self::AGENT_KEY);
+        $this->broker->adjustPosition($trading, self::AGENT_KEY, 'LONG');
+        $this->assertSame(['cancel', 'order', 'updateLeverage', 'order'], array_column(array_column($actions, 'action'), 'type'));
+        $signer = app(\App\Infrastructure\Hyperliquid\HyperliquidSigner::class);
+        foreach ($actions as $body) {
+            $this->assertSame($trading, $body['vaultAddress']);
+            $this->assertSame($signer->signL1Action($body['action'], $body['nonce'], self::AGENT_KEY, true, $trading), $body['signature']);
+        }
+    }
+
+    public function test_unverified_destination_never_falls_back_to_master(): void
+    {
+        $this->useRealDriver();
+        Http::fake(function ($request) {
+            if ($request['type'] === 'userRole') {
+                return Http::response(['role' => 'missing']);
+            }
+
+            return ($this->fakeInfoResponses())($request);
+        });
+
+        try {
+            $this->broker->adjustPosition(self::WALLET, self::AGENT_KEY, 'LONG');
+            $this->fail('Se aceptó un destino desconocido.');
+        } catch (HyperliquidInvalidCredentialsException) {
+            Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/exchange'));
+        }
+    }
 
     public function test_real_open_long_sends_signed_ioc_order_with_expected_wire_format(): void
     {
@@ -367,7 +419,7 @@ class HyperliquidBrokerTest extends TestCase
             }
             $order = $request['action']['orders'][0];
 
-            return $order['a'] === 0
+            return ! isset($request['vaultAddress']) && $order['a'] === 0
                 && $order['b'] === true
                 && $order['p'] === '52500'
                 && $order['s'] === '0.01'

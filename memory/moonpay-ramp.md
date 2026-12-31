@@ -1,6 +1,6 @@
 ---
 created: 2026-07-03
-updated: 2026-07-04
+updated: 2026-12-31
 ---
 
 # Rampa fiat ↔ USDC con MoonPay (on/off ramp)
@@ -28,7 +28,7 @@ custodia fondos: el backend solo construye y firma la URL del widget.
    `base64(HMAC-SHA256(secret, query string CON la '?' inicial))` y añade
    `&signature=<rawurlencode>` al final. Esto impide que se manipule la
    dirección de destino. La secret key nunca sale del backend.
-4. **Guardas**: requiere sesión + `isHyperliquidLinked()` (sin wallet no hay
+4. **Guardas**: antes de generar la URL se exige que `userRole` confirme una principal. Las subcuentas de trading no tienen clave propia para controlar fondos en Arbitrum y no se usan como destino ni reembolso. Además, requiere sesión + `isHyperliquidLinked()` (sin wallet no hay
    destino; redirige a `/hyperliquid/link` con flash `error`, que ahora esa
    vista sí renderiza). Sin claves configuradas (`MOONPAY_API_KEY` +
    `MOONPAY_SECRET_KEY`) las páginas degradan a un aviso "no disponible"

@@ -32,6 +32,17 @@ class MoonPayRampTest extends TestCase
         ]);
     }
 
+    public function test_subaccount_cannot_be_used_for_arbitrum_deposits_or_refunds(): void
+    {
+        config(['services.hyperliquid.mock' => false]);
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['role' => 'subAccount'])]);
+        $this->actingAs($this->linkedUser());
+
+        foreach (['moonpay.buy', 'moonpay.sell'] as $route) {
+            $this->get(route($route))->assertRedirect(route('dashboard'))->assertSessionHas('error');
+        }
+    }
+
     public function test_guest_is_redirected_to_login(): void
     {
         $this->get(route('moonpay.buy'))->assertRedirect(route('login'));

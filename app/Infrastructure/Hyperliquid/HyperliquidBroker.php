@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
  * Canal de ejecución sobre Hyperliquid (DEX de futuros perpetuos on-chain).
  *
  * Credenciales (ver HyperliquidBrokerInterface):
- *   - $apiKey    → dirección de la wallet principal (0x..., consultas /info).
+ *   - $apiKey    → dirección de la cuenta o subcuenta de destino (0x..., consultas /info).
  *   - $secretKey → clave privada de la API wallet (agente) que firma /exchange.
  *                  Un agente puede operar pero NO retirar ni transferir fondos.
  *
@@ -65,34 +65,48 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
             return ['enableWithdrawals' => true, 'agentAddress' => $agentAddress];
         }
 
-        // La wallet debe existir y ser consultable en el exchange.
+        $this->verifiedVaultAddress($wallet, $secretKey);
         $state = $this->fetchClearinghouseState($wallet);
-
-        // Verificación best-effort de que el agente está aprobado por la wallet.
-        // Si el endpoint no responde no se bloquea la vinculación: una clave de
-        // agente no autorizada fallará igualmente al firmar la primera orden.
-        try {
-            $agents = $this->postInfo(['type' => 'extraAgents', 'user' => $wallet]);
-            $approved = array_map(
-                fn ($agent) => strtolower((string) ($agent['address'] ?? '')),
-                is_array($agents) ? $agents : [],
-            );
-            if ($approved !== [] && ! in_array($agentAddress, $approved, true)) {
-                throw new HyperliquidInvalidCredentialsException(
-                    'La API wallet no está autorizada para esta cuenta de Hyperliquid. Aprueba el agente en el panel de API de Hyperliquid y vuelve a intentarlo.'
-                );
-            }
-        } catch (HyperliquidInvalidCredentialsException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            Log::warning('Hyperliquid extraAgents check skipped: '.$e->getMessage());
-        }
 
         return [
             'enableWithdrawals' => false,
             'agentAddress' => $agentAddress,
             'accountValue' => (float) ($state['marginSummary']['accountValue'] ?? 0),
         ];
+    }
+
+    public function isMainAccount(string $address): bool
+    {
+        return $this->isMock() || ($this->role($this->normalizedAddress($address))['role'] ?? null) === 'user';
+    }
+
+    private function role(string $address): array
+    {
+        return $this->postInfo(['type' => 'userRole', 'user' => $address]);
+    }
+
+    // Solo una cuenta principal verificada permite omitir vaultAddress.
+    private function verifiedVaultAddress(string $wallet, string $secretKey): ?string
+    {
+        $target = $this->role($wallet);
+        $master = match ($target['role'] ?? null) {
+            'user' => $wallet,
+            'subAccount' => $this->normalizedAddress($target['data']['master'] ?? ''),
+            default => throw new HyperliquidInvalidCredentialsException('No se pudo identificar la cuenta de destino en Hyperliquid.'),
+        };
+
+        $agent = $this->agentAddress($secretKey);
+        if ($agent === $master) {
+            throw new HyperliquidInvalidCredentialsException('Usa únicamente la clave de la API wallet.');
+        }
+
+        $approval = $this->role($agent);
+        if (($approval['role'] ?? null) !== 'agent' ||
+            strtolower($approval['data']['user'] ?? '') !== $master) {
+            throw new HyperliquidInvalidCredentialsException('La API wallet no está autorizada por la cuenta principal de este destino.');
+        }
+
+        return $target['role'] === 'subAccount' ? $wallet : null;
     }
 
     /**
@@ -236,13 +250,14 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
 
         $wallet = $this->normalizedAddress($apiKey);
 
-        $this->cancelOpenOrders($wallet, $secretKey);
+        $vaultAddress = $this->verifiedVaultAddress($wallet, $secretKey);
+        $this->cancelOpenOrders($wallet, $secretKey, $vaultAddress);
 
         $szi = $this->fetchSignedPositionSize($wallet);
         if ($szi !== 0.0) {
             // Se cierra la cantidad exacta reportada por el exchange (ya es un
             // múltiplo válido del paso del activo), en dirección opuesta.
-            $this->sendMarketOrder($wallet, $secretKey, $szi < 0, abs($szi), true);
+            $this->sendMarketOrder($vaultAddress, $secretKey, $szi < 0, abs($szi), true);
         }
 
         return true;
@@ -416,10 +431,11 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
      */
     protected function openRealPosition(string $apiKey, string $secretKey, string $position, array $context): void
     {
-        $this->setLeverage($secretKey, (int) $context['leverage']);
+        $vaultAddress = $this->verifiedVaultAddress($this->normalizedAddress($apiKey), $secretKey);
+        $this->setLeverage($secretKey, (int) $context['leverage'], $vaultAddress);
 
         $this->sendMarketOrder(
-            $this->normalizedAddress($apiKey),
+            $vaultAddress,
             $secretKey,
             $position === 'LONG',
             (float) $context['quantity'],
@@ -433,7 +449,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
      * Fija el apalancamiento cross del activo. El fallo no es bloqueante: se
      * registra y se continúa con el apalancamiento vigente (igual que Binance).
      */
-    protected function setLeverage(string $secretKey, int $leverage): void
+    protected function setLeverage(string $secretKey, int $leverage, ?string $vaultAddress): void
     {
         try {
             // El orden de las claves es el del SDK oficial (afecta a la firma).
@@ -442,7 +458,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
                 'asset' => $this->assetIndex(),
                 'isCross' => true,
                 'leverage' => $leverage,
-            ], $secretKey);
+            ], $secretKey, $vaultAddress);
         } catch (\Exception $e) {
             Log::warning("No se pudo fijar el apalancamiento {$leverage}x en Hyperliquid: ".$e->getMessage());
         }
@@ -456,7 +472,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
      * @throws HyperliquidInvalidCredentialsException
      * @throws HyperliquidException
      */
-    protected function sendMarketOrder(string $wallet, string $secretKey, bool $isBuy, float $quantity, bool $reduceOnly): void
+    protected function sendMarketOrder(?string $vaultAddress, string $secretKey, bool $isBuy, float $quantity, bool $reduceOnly): void
     {
         $quantity = $reduceOnly ? $quantity : $this->floorToSizeStep($quantity);
         if ($quantity <= 0) {
@@ -480,7 +496,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
             'grouping' => 'na',
         ];
 
-        $response = $this->postExchange($action, $secretKey);
+        $response = $this->postExchange($action, $secretKey, $vaultAddress);
 
         foreach ($response['response']['data']['statuses'] ?? [] as $status) {
             if (isset($status['error'])) {
@@ -493,7 +509,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
      * Cancela las órdenes abiertas del activo operado. No bloqueante: un fallo
      * al cancelar no impide continuar con el aplanado de la posición.
      */
-    protected function cancelOpenOrders(string $wallet, string $secretKey): void
+    protected function cancelOpenOrders(string $wallet, string $secretKey, ?string $vaultAddress): void
     {
         try {
             $openOrders = $this->postInfo(['type' => 'openOrders', 'user' => $wallet]);
@@ -507,7 +523,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
             }
 
             if ($cancels !== []) {
-                $this->postExchange(['type' => 'cancel', 'cancels' => $cancels], $secretKey);
+                $this->postExchange(['type' => 'cancel', 'cancels' => $cancels], $secretKey, $vaultAddress);
             }
         } catch (\Exception $e) {
             Log::warning('Hyperliquid cancel orders warning: '.$e->getMessage());
@@ -521,7 +537,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
      * @throws HyperliquidInvalidCredentialsException
      * @throws HyperliquidException
      */
-    protected function postExchange(array $action, string $secretKey): array
+    protected function postExchange(array $action, string $secretKey, ?string $vaultAddress): array
     {
         $nonce = $this->nextNonce();
         $signature = $this->signer->signL1Action(
@@ -529,6 +545,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
             $nonce,
             $secretKey,
             (bool) config('services.hyperliquid.is_mainnet', true),
+            $vaultAddress,
         );
 
         try {
@@ -536,6 +553,7 @@ class HyperliquidBroker implements HyperliquidBrokerInterface
                 'action' => $action,
                 'nonce' => $nonce,
                 'signature' => $signature,
+                ...($vaultAddress === null ? [] : ['vaultAddress' => $vaultAddress]),
             ]);
         } catch (\Exception $e) {
             throw new HyperliquidException('Error al conectar con la API de Hyperliquid: '.$e->getMessage());
